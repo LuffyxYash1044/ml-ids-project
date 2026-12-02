@@ -1,10 +1,18 @@
+import importlib.util
 import os
 import sys
 
-# Ensure root ml-ids-project directory is on sys.path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
 
-from app import app, socketio
+_root_app_path = os.path.join(ROOT_DIR, 'app.py')
+_spec = importlib.util.spec_from_file_location('sentinel_root_app', _root_app_path)
+_root_module = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_root_module)
+
+app = _root_module.app
+socketio = _root_module.socketio
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
