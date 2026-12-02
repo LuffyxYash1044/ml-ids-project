@@ -38,14 +38,8 @@ NSL_KDD_PLAYBOOK = """
 
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}})
-# Initialize SocketIO (uses eventlet in production when available)
-try:
-    import eventlet  # noqa: F401
-    _async_mode = "eventlet"
-except ImportError:
-    _async_mode = None
-
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode=_async_mode)
+# Initialize SocketIO
+socketio = SocketIO(app, cors_allowed_origins="*")
 
 # Configuration
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///ids_database.db'
