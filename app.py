@@ -37,10 +37,15 @@ NSL_KDD_PLAYBOOK = """
 """
 
 app = Flask(__name__)
-CORS(app)
-# Initialize SocketIO
-socketio = SocketIO(app, cors_allowed_origins="*")
-socketio = SocketIO(app, cors_allowed_origins="*")
+CORS(app, resources={r"/*": {"origins": "*"}})
+# Initialize SocketIO (uses eventlet in production when available)
+try:
+    import eventlet  # noqa: F401
+    _async_mode = "eventlet"
+except ImportError:
+    _async_mode = None
+
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode=_async_mode)
 
 # Configuration
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///ids_database.db'
@@ -1584,6 +1589,7 @@ def handle_stop_stream():
     global is_streaming
     is_streaming = False
 
-if __name__ == '__main__':
-    print("[INFO] Starting Flask-SocketIO server on http://localhost:5000")
-    socketio.run(app, debug=False, host='0.0.0.0', port=5000)
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    print(f"[INFO] Starting Flask-SocketIO server on http://0.0.0.0:{port}")
+    socketio.run(app, debug=False, host="0.0.0.0", port=port)

@@ -1,10 +1,12 @@
 import axios from 'axios';
 
-// Point to your Flask API running on port 5000
-const API_URL = 'http://localhost:5000/api';
+// Point to VITE_API_URL in production, fallback to localhost:5000 locally
+const API_BASE = import.meta.env.VITE_API_URL
+    ? `${import.meta.env.VITE_API_URL.replace(/\/$/, '')}/api`
+    : 'http://localhost:5000/api';
 
 const api = axios.create({
-    baseURL: API_URL
+    baseURL: API_BASE
 });
 
 // Automatically attach the JWT token to every request if it exists
