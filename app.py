@@ -39,10 +39,14 @@ NSL_KDD_PLAYBOOK = """
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}})
 
-# Configuration
-app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///ids_database.db'
+# Configuration (use Render PostgreSQL DATABASE_URL in production, fallback to local SQLite)
+database_url = os.environ.get('DATABASE_URL')
+if database_url and database_url.startswith('postgres://'):
+    database_url = database_url.replace('postgres://', 'postgresql://', 1)
+
+app.config['SQLALCHEMY_DATABASE_URI'] = database_url or 'sqlite:///ids_database.db'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-app.config['JWT_SECRET_KEY'] = 'super-secure-sih-key-2026'
+app.config['JWT_SECRET_KEY'] = os.environ.get('JWT_SECRET_KEY', 'super-secure-sih-key-2026')
 app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(days=7)
 
 db.init_app(app)
@@ -52,17 +56,19 @@ socketio = SocketIO(app, cors_allowed_origins="*")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 def init_db():
-    """Ensure SQLite instance directory, tables, views, and columns exist on startup."""
-    os.makedirs(app.instance_path, exist_ok=True)
+    """Ensure database tables (and SQLite views/columns if using SQLite) exist on startup."""
+    if not database_url:
+        os.makedirs(app.instance_path, exist_ok=True)
     with app.app_context():
         db.create_all()
-        try:
-            with db.engine.connect() as _c:
-                _c.execute(db.text("CREATE VIEW IF NOT EXISTS scan_runs AS SELECT * FROM prediction_runs"))
-                _c.execute(db.text("CREATE VIEW IF NOT EXISTS soar_actions AS SELECT * FROM incident_actions"))
-                _c.commit()
-        except Exception as _e:
-            print(f"[WARN] View creation: {_e}")
+        if db.engine.dialect.name == 'sqlite':
+            try:
+                with db.engine.connect() as _c:
+                    _c.execute(db.text("CREATE VIEW IF NOT EXISTS scan_runs AS SELECT * FROM prediction_runs"))
+                    _c.execute(db.text("CREATE VIEW IF NOT EXISTS soar_actions AS SELECT * FROM incident_actions"))
+                    _c.commit()
+            except Exception as _e:
+                print(f"[WARN] View creation: {_e}")
 
 # Ensure SQLite tables & views exist when Gunicorn imports app
 init_db()
@@ -582,8 +588,10 @@ def get_db_connection():
     conn.row_factory = sqlite3.Row
     return conn
 
-# Run once at startup in your DB init helper to ensure the avatar column exists:
+# Run once at startup in your DB init helper to ensure the avatar column exists (SQLite migrations):
 def ensure_avatar_column():
+    if db.engine.dialect.name != 'sqlite':
+        return
     conn = get_db_connection()
     cols = [row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()]
     if "avatar" not in cols:
@@ -592,7 +600,8 @@ def ensure_avatar_column():
     conn.close()
 
 try:
-    ensure_avatar_column()
+    with app.app_context():
+        ensure_avatar_column()
 except Exception as _e:
     print(f"[WARN] ensure_avatar_column: {_e}")
 
@@ -633,52 +642,37 @@ def login():
 @app.route('/api/profile', methods=['GET'])
 @jwt_required()
 def get_analyst_profile():
-    user_id = get_jwt_identity()
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    user = cursor.execute(
-        "SELECT id, username, email, created_at, avatar FROM users WHERE id = ?",
-        (user_id,)
-    ).fetchone()
+    user_id = int(get_jwt_identity())
+    user = db.session.get(User, user_id)
 
     if not user:
-        conn.close()
         return jsonify({"error": "Analyst account not found"}), 404
 
-    scan_stats = cursor.execute(
-        """
-        SELECT 
-            COUNT(*) AS total_runs,
-            COALESCE(SUM(total_records), 0) AS total_packets,
-            COALESCE(SUM(attack_count), 0) AS total_attacks
-        FROM scan_runs
-        WHERE user_id = ?
-        """,
-        (user_id,)
-    ).fetchone()
+    total_runs, total_packets, total_attacks = db.session.query(
+        db.func.count(PredictionRun.id),
+        db.func.coalesce(db.func.sum(PredictionRun.total_records), 0),
+        db.func.coalesce(db.func.sum(PredictionRun.attack_count), 0)
+    ).filter(PredictionRun.user_id == user_id).first()
 
-    soar_count = cursor.execute(
-        "SELECT COUNT(*) AS mitigated FROM soar_actions WHERE status = 'ACTIVE'"
-    ).fetchone()
-
-    conn.close()
+    active_rules = IncidentAction.query.filter_by(status='ACTIVE').count()
+    avatar = getattr(user, 'avatar', None) or 'droid'
+    joined_at = user.created_at.strftime('%Y-%m-%d %H:%M:%S') if getattr(user, 'created_at', None) else "Active Session"
 
     return jsonify({
         "analyst": {
-            "id": user["id"],
-            "username": user["username"],
-            "email": user["email"],
+            "id": user.id,
+            "username": user.username or user.email.split('@')[0],
+            "email": user.email,
             "role": "SOC Analyst • Tier 2",
-            "joined_at": user["created_at"] if "created_at" in user.keys() else "Active Session",
-            "avatar": user["avatar"] or "droid"
+            "joined_at": joined_at,
+            "avatar": avatar
         },
-        "avatar": user["avatar"] or "droid",
+        "avatar": avatar,
         "metrics": {
-            "total_runs": scan_stats["total_runs"],
-            "total_packets": scan_stats["total_packets"],
-            "total_attacks": scan_stats["total_attacks"],
-            "active_rules": soar_count["mitigated"] if soar_count else 0
+            "total_runs": int(total_runs or 0),
+            "total_packets": int(total_packets or 0),
+            "total_attacks": int(total_attacks or 0),
+            "active_rules": int(active_rules or 0)
         }
     }), 200
 
@@ -686,7 +680,7 @@ def get_analyst_profile():
 @app.route('/api/profile/password', methods=['PATCH'])
 @jwt_required()
 def update_analyst_password():
-    user_id = get_jwt_identity()
+    user_id = int(get_jwt_identity())
     data = request.get_json() or {}
     current_pw = data.get("current_password", "")
     new_pw = data.get("new_password", "")
@@ -694,19 +688,12 @@ def update_analyst_password():
     if len(new_pw) < 8:
         return jsonify({"error": "New password must be at least 8 characters."}), 400
 
-    conn = get_db_connection()
-    user = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
-
-    if not user or not check_password_hash(user["password_hash"], current_pw):
-        conn.close()
+    user = db.session.get(User, user_id)
+    if not user or not check_password_hash(user.password_hash, current_pw):
         return jsonify({"error": "Current password is incorrect."}), 401
 
-    conn.execute(
-        "UPDATE users SET password_hash = ? WHERE id = ?",
-        (generate_password_hash(new_pw), user_id)
-    )
-    conn.commit()
-    conn.close()
+    user.password_hash = generate_password_hash(new_pw)
+    db.session.commit()
 
     return jsonify({"message": "Analyst credentials updated successfully."}), 200
 
@@ -714,7 +701,7 @@ def update_analyst_password():
 @app.route('/api/profile/avatar', methods=['PATCH'])
 @jwt_required()
 def update_analyst_avatar():
-    user_id = get_jwt_identity()
+    user_id = int(get_jwt_identity())
     data = request.get_json() or {}
     avatar_type = str(data.get("avatar", "droid")).strip().lower()
 
@@ -725,10 +712,12 @@ def update_analyst_avatar():
     if avatar_type not in allowed_bots:
         return jsonify({"error": "Invalid bot avatar selection."}), 400
 
-    conn = get_db_connection()
-    conn.execute("UPDATE users SET avatar = ? WHERE id = ?", (avatar_type, user_id))
-    conn.commit()
-    conn.close()
+    user = db.session.get(User, user_id)
+    if not user:
+        return jsonify({"error": "Analyst account not found."}), 404
+
+    user.avatar = avatar_type
+    db.session.commit()
 
     return jsonify({"avatar": avatar_type, "message": f"Avatar updated to {avatar_type}."}), 200
 
