@@ -247,14 +247,16 @@ def explain_single_packet(loaded_model, packet_dict):
     Computes top 3 local feature drivers for a single NSL-KDD packet row.
     Uses shap.TreeExplainer when available, with a built-in perturbation fallback.
     """
-    # Sanitize incoming JSON row to expected model columns
+    # Sanitize incoming JSON row to expected model columns (unwrap nested features dict if present)
+    raw_features = packet_dict.get('features') if isinstance(packet_dict.get('features'), dict) else {}
+    merged_packet = {**raw_features, **packet_dict}
     expected_cols = (
         list(loaded_model.feature_names_in_)
         if hasattr(loaded_model, 'feature_names_in_')
         else NSL_KDD_BASE_COLUMNS
     )
     clean_row = {
-        col: packet_dict.get(col, NEUTRAL_DEFAULTS.get(col, 0))
+        col: merged_packet.get(col, NEUTRAL_DEFAULTS.get(col, 0))
         for col in expected_cols
     }
     row_df = pd.DataFrame([clean_row])
@@ -751,16 +753,32 @@ def predict():
         
         for idx, (pred, prob_array) in enumerate(zip(predictions, probabilities)):
             confidence = float(max(prob_array))
-            pred_label = "Normal" if pred == 0 or str(pred).lower() == 'normal' else "Attack"
+            raw_label = str(pred).strip()
+            is_normal = pred == 0 or raw_label.lower() == 'normal'
+            pred_label = "Normal" if is_normal else "Attack"
             if pred_label == "Normal":
                 normal_count += 1
             else:
                 attack_count += 1
-                
+
+            row = df.iloc[idx]
+            raw_features = {
+                k: (None if pd.isna(v) else (v.item() if hasattr(v, 'item') else v))
+                for k, v in row.to_dict().items()
+            }
+
             results.append({
-                'record_index': idx + 1,
+                'row_id': int(idx) + 1,
+                'record_index': int(idx) + 1,
+                'protocol_type': str(row.get('protocol_type', 'tcp')),
+                'service': str(row.get('service', 'http')),
+                'flag': str(row.get('flag', 'SF')),
+                'src_bytes': int(row.get('src_bytes', 0) or 0),
+                'dst_bytes': int(row.get('dst_bytes', 0) or 0),
                 'prediction': pred_label,
-                'confidence': round(confidence * 100, 2)
+                'attack_type': 'normal' if is_normal else raw_label,
+                'confidence': round(float(confidence) * 100, 2),
+                'features': raw_features,
             })
 
         # Persist the run to the database
