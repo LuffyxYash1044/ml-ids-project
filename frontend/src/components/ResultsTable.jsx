@@ -32,7 +32,7 @@ const ResultsTable = ({ results = [] }) => {
     const filteredAndSorted = useMemo(() => {
         const enriched = results.map((row, idx) => ({
             ...row,
-            _displayIndex: row.row_index ?? idx + 1,
+            _displayIndex: row.row_id ?? row.row_index ?? row.record_index ?? idx + 1,
             _normConfidence: normalizeConfidence(row.confidence),
             _isNormal: String(row.prediction || '').toLowerCase() === 'normal',
         }));
@@ -43,7 +43,7 @@ const ResultsTable = ({ results = [] }) => {
 
             if (searchQuery.trim()) {
                 const q = searchQuery.toLowerCase();
-                const haystack = `${row.protocol_type || ''} ${row.service || ''} ${row.flag || ''} ${row.prediction || ''}`.toLowerCase();
+                const haystack = `${row.protocol_type ?? row.protocol ?? ''} ${row.service || ''} ${row.flag || ''} ${row.prediction || ''}`.toLowerCase();
                 if (!haystack.includes(q)) return false;
             }
             return true;
@@ -77,7 +77,10 @@ const ResultsTable = ({ results = [] }) => {
 
         setExplainingRowId(rowKey);
         try {
-            const res = await api.post('/model/explain-row', { packet: row });
+            const res = await api.post('/model/explain-row', {
+                features: row.features || row,
+                prediction: row.prediction,
+            });
             setExplanationsCache((prev) => ({
                 ...prev,
                 [rowKey]: res.data
@@ -237,26 +240,26 @@ const ResultsTable = ({ results = [] }) => {
 
                                             <td className="py-3.5 px-5 text-xs text-white whitespace-nowrap">
                                                 <span className="uppercase font-semibold text-sky-300">
-                                                    {row.protocol_type || 'TCP'}
+                                                    {row.protocol_type ?? row.protocol ?? '—'}
                                                 </span>
-                                                <span className="text-slate-400"> / {row.service || 'http'}</span>
+                                                <span className="text-slate-400"> / {row.service ?? '—'}</span>
                                             </td>
 
                                             <td className="py-3.5 px-5 text-xs">
                                                 <span
                                                     className={`px-2 py-0.5 rounded bg-white/10 border border-white/15 ${
-                                                        String(row.flag).toUpperCase() === 'S0'
+                                                        String(row.flag ?? '').toUpperCase() === 'S0'
                                                             ? 'text-amber-300 border-amber-400/30'
                                                             : 'text-slate-200'
                                                     }`}
                                                 >
-                                                    {row.flag || 'SF'}
+                                                    {row.flag ?? '—'}
                                                 </span>
                                             </td>
 
                                             <td className="py-3.5 px-5 text-xs text-slate-300 whitespace-nowrap">
-                                                {Number(row.src_bytes || 0).toLocaleString()}B /{' '}
-                                                {Number(row.dst_bytes || 0).toLocaleString()}B
+                                                {Number(row.src_bytes ?? 0).toLocaleString()}B /{' '}
+                                                {Number(row.dst_bytes ?? 0).toLocaleString()}B
                                             </td>
 
                                             <td className="py-3.5 px-5 whitespace-nowrap">
