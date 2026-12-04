@@ -25,7 +25,14 @@ const SoarCenter = () => {
             setActions(res.data.actions);
         } catch (err) {
             console.error('Failed to load SOAR telemetry:', err);
-            setFeedback({ type: 'error', text: 'Unable to sync SOAR telemetry from Flask backend.' });
+            const status = err.response?.status;
+            const targetUrl = err.config?.baseURL ? `${err.config.baseURL}${err.config.url || ''}` : '/api/soar/overview';
+            const detail = status === 401 || status === 422
+                ? `Authentication error (${status}) — please Sign Out and log in again.`
+                : status
+                    ? `Backend returned HTTP ${status} from ${targetUrl}.`
+                    : `Network error reaching ${targetUrl} (check VITE_API_URL or backend status).`;
+            setFeedback({ type: 'error', text: `Unable to sync SOAR telemetry from Flask backend. ${detail}` });
         } finally {
             setLoading(false);
         }
