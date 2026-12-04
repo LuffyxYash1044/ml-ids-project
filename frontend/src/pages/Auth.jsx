@@ -67,16 +67,23 @@ const Auth = () => {
                 if (response.data.user) {
                     localStorage.setItem('user', JSON.stringify(response.data.user));
                     localStorage.setItem('user_id', String(response.data.user.id));
+                    if (response.data.user.avatar) {
+                        localStorage.setItem('sentinel_avatar', response.data.user.avatar);
+                        window.dispatchEvent(new Event('sentinel-avatar-updated'));
+                    }
                 }
                 navigate('/dashboard');
             } else {
-                await api.post('/auth/register', { email, password, name });
+                await api.post('/auth/register', { email, password, username: name });
                 setIsLogin(true);
+                setError('Account created! Please sign in with your credentials.');
             }
         } catch (err) {
-            // Graceful fallback for demo or offline mode
-            localStorage.setItem('jwt_token', 'mock_token_for_demo');
-            navigate('/dashboard');
+            setError(
+                err.response?.data?.message ||
+                err.response?.data?.error ||
+                'Unable to reach authentication server. Please try again.'
+            );
         }
     };
 

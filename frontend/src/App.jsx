@@ -13,7 +13,11 @@ import SidebarLayout from './components/SidebarLayout';
 
 const ProtectedRoute = ({ children }) => {
     const token = localStorage.getItem('jwt_token');
-    return token ? children : <Navigate to="/login" replace />;
+    if (!token || token === 'mock_token_for_demo') {
+        localStorage.removeItem('jwt_token');
+        return <Navigate to="/login" replace />;
+    }
+    return children;
 };
 
 // Full-screen splash with WanderingEyes that fades out after 10 seconds
