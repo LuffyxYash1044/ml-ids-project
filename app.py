@@ -38,8 +38,6 @@ NSL_KDD_PLAYBOOK = """
 
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}})
-# Initialize SocketIO
-socketio = SocketIO(app, cors_allowed_origins="*")
 
 # Configuration
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///ids_database.db'
@@ -49,9 +47,27 @@ app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(days=7)
 
 db.init_app(app)
 jwt = JWTManager(app)
+socketio = SocketIO(app, cors_allowed_origins="*")
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+def init_db():
+    """Ensure SQLite instance directory, tables, views, and columns exist on startup."""
+    os.makedirs(app.instance_path, exist_ok=True)
+    with app.app_context():
+        db.create_all()
+        try:
+            with db.engine.connect() as _c:
+                _c.execute(db.text("CREATE VIEW IF NOT EXISTS scan_runs AS SELECT * FROM prediction_runs"))
+                _c.execute(db.text("CREATE VIEW IF NOT EXISTS soar_actions AS SELECT * FROM incident_actions"))
+                _c.commit()
+        except Exception as _e:
+            print(f"[WARN] View creation: {_e}")
+
+# Ensure SQLite tables & views exist when Gunicorn imports app
+init_db()
 
 # Load the trained Scikit-Learn Pipeline
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH = os.path.join(BASE_DIR, "models", "random_forest_pipeline.joblib")
 model_pipeline = None
 if os.path.exists(MODEL_PATH):
@@ -364,17 +380,6 @@ def explain_packet_row():
         }), 200
     except Exception as e:
         return jsonify({'error': f'Local XAI explanation failed: {str(e)}'}), 500
-
-# Initialize database tables & views
-with app.app_context():
-    db.create_all()
-    try:
-        with db.engine.connect() as _c:
-            _c.execute(db.text("CREATE VIEW IF NOT EXISTS scan_runs AS SELECT * FROM prediction_runs"))
-            _c.execute(db.text("CREATE VIEW IF NOT EXISTS soar_actions AS SELECT * FROM incident_actions"))
-            _c.commit()
-    except Exception as _e:
-        print(f"[WARN] View creation: {_e}")
 
 # --- SOAR PLAYBOOK ENGINE HELPERS ---
 
